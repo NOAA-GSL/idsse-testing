@@ -122,27 +122,27 @@ class ProfileGenerator:
             "hazard_type": "elevated_fire_danger",
             "units": {"Fahrenheit": (-20, 80), "Celsius": (-29, 27)},
         },
-        "HeatIdx": {
-            "hazard_type": "extreme_heat",
-            "units": {"Fahrenheit": (70, 130), "Celsius": (21, 54)},
-            "unsupported_regions": ["GUAM"],
-        },
-        # BUG: change this to FreezingRain:<x> once DAS supports it
-        "Ice:1HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
-        "Ice:6HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
-        "Ice:24HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
+        # "HeatIdx": {
+        #     "hazard_type": "extreme_heat",
+        #     "units": {"Fahrenheit": (70, 130), "Celsius": (21, 54)},
+        #     "unsupported_regions": ["GUAM"],
+        # },
+        # BUG: change this to FreezingRain: once DAS supports it
+        # "Ice:1HR": {
+        #     "hazard_type": "ice_freezing_rain",
+        #     "units": {"Inches": (0.01, 1)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        # },
+        # "Ice:6HR": {
+        #     "hazard_type": "ice_freezing_rain",
+        #     "units": {"Inches": (0.01, 1)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        # },
+        # "Ice:24HR": {
+        #     "hazard_type": "ice_freezing_rain",
+        #     "units": {"Inches": (0.01, 1)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        # },
         # "MaxTemp": {
         #     "hazard_type": "extreme_heat",
         #     "units": {"Fahrenheit": (-30, 120), "Celsius": (-34, 49)},
@@ -568,7 +568,6 @@ class ProfileGenerator:
     def _generate_line_string_coords(
         self, center: tuple[float, float], length: int, transformer: Transformer
     ) -> list[tuple[float, float]]:
-        # WARNING: untested slop code
         center_x, center_y = center
         half_length = length / 2
 
@@ -783,11 +782,13 @@ def delete_vulnerabilities(
     cookie_vals = _parse_cookie_string(cookie)
     headers = {**cookie_vals, "Content-Type": "application/json"}
     url = f"{base_url}/vulnerabilities"
+    # hack: GSL internal environments (e.g. wids-idsse-1) cannot handle SSL verification
+    verify = not url.startswith("https://wids-idsse")
 
     # look up all vulnerabilities connected to this office the DSD API
     params = {"officeId": office}
     vulnerabilities = _find_vulnerabilities(
-        url, name_filter=name_filter, params=params, headers=headers, timeout=30
+        url, name_filter=name_filter, params=params, headers=headers, timeout=30, verify=verify
     )
 
     with Session() as session:
@@ -804,7 +805,9 @@ def delete_vulnerabilities(
         # loop through all discovered Vulnerabilities and send DELETE request for each one
         for id_ in [v["id"] for v in vulnerabilities]:
             delete_url = f"{url}/{id_}"
-            delete_response = session.delete(delete_url, headers=headers, timeout=30)
+            delete_response = session.delete(
+                delete_url, headers=headers, timeout=30, verify=verify
+            )
             progress_bar.next()
             responses.append((id_, delete_response))
 
@@ -831,6 +834,8 @@ def submit_vulnerabilities(
     cookie_vals = _parse_cookie_string(cookie)
     headers = {**cookie_vals, "Content-Type": "application/json"}
     url = f"{base_url}/vulnerabilities"
+    # hack: GSL internal environments (e.g. wids-idsse-1) cannot handle SSL verification
+    verify = not url.startswith("https://wids-idsse")
 
     logger.info("Now creating %s vulnerabilities in API at %s", len(vulnerabilities), url)
     progress_bar = ProgressBar(size=len(vulnerabilities), width=100)
@@ -838,7 +843,7 @@ def submit_vulnerabilities(
 
     with Session() as session:
         for vuln in vulnerabilities:
-            response = session.post(url, json=vuln, headers=headers, timeout=30)
+            response = session.post(url, json=vuln, headers=headers, timeout=30, verify=verify)
             progress_bar.next()
 
             new_id = None
