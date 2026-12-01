@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nwsc-proxy-deployment
+  namespace: idsse
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nwsc-proxy
+  template:
+    metadata:
+      labels:
+        app: nwsc-proxy
+    spec:
+      containers:
+      - name: nwsc-proxy
+        # the build-package-release workflow sets this tag to release-<short sha> on the release branch
+        image: ghcr.io/noaa-gsl/idss/service/ims-gateway/proxy:release
+        imagePullPolicy: Always
+        env:
+        - name: BASE_DIR
+          value: "/python/profiles"
+        resources:
+          requests:
+            memory: 64Mi
+            cpu: 10m
+          limits:
+            memory: 128Mi
+            cpu: 100m
+        ports:
+          - containerPort: 5000
+            name: service
+      restartPolicy: Always
+      imagePullSecrets:
+        - name: ghcr-io-dockerconfig
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nwscproxy
+  namespace: idsse
+spec:
+  # ClusterIP is internal to k8s only
+  type: ClusterIP
+  selector:
+    app: nwsc-proxy
+  ports:
+    - name: service
+      port: 5000
+      targetPort: 5000
