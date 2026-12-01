@@ -16,7 +16,7 @@ spec:
       containers:
       - name: nwsc-proxy
         # the build-package-release workflow sets this tag to release-<short sha> on the release branch
-        image: ghcr.io/noaa-gsl/idss/service/ims-gateway/proxy:release-9bc74a0
+        image: ghcr.io/noaa-gsl/idss/service/ims-gateway/proxy:release-71e7818
         imagePullPolicy: Always
         # The release image's entrypoint doesn't pass --base_dir (the dev image does), and the service
         # requires it when run directly. Profiles go on the QA share-data volume so the ones criteria
