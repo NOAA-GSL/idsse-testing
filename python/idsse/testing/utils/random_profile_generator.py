@@ -33,6 +33,9 @@ Optional arguments:
 - `--cookies`:
     Cookie string from browser logs of logged-in DSD user. May be required to create profiles in
     environments that require user authentication (e.g. NWS Connect).
+- `--insecure`:
+    Skip TLS certificate verification of `--base_url`. Needed for environments that use
+    self-signed certificates, such as the GSL QA microk8s VM. Off by default.
 """
 
 import argparse
@@ -47,6 +50,7 @@ from typing import Iterable, Generator
 from uuid import uuid4
 
 import requests
+import urllib3
 from requests import Response, Session
 from pyproj import CRS, Transformer
 
@@ -748,9 +752,14 @@ def _parse_cookie_string(cookie: str | None) -> dict[str, str]:
 
 
 def _find_vulnerabilities(
-    url: str, *args, timeout: float | None, name_filter: str | None = None, **kwargs
+    url: str,
+    *args,
+    timeout: float | None,
+    name_filter: str | None = None,
+    verify: bool = True,
+    **kwargs,
 ) -> list[dict]:
-    get_response = requests.get(url, timeout=timeout, *args, **kwargs)
+    get_response = requests.get(url, timeout=timeout, *args, verify=verify, **kwargs)
     get_response.raise_for_status()
     vulnerabilities: list[dict] = get_response.json()
 
@@ -761,7 +770,11 @@ def _find_vulnerabilities(
 
 
 def delete_vulnerabilities(
-    office: str, base_url: str, cookie: str | None = None, name_filter: str | None = None
+    office: str,
+    base_url: str,
+    cookie: str | None = None,
+    name_filter: str | None = None,
+    verify: bool = True,
 ) -> tuple[str | None, Response]:
     """Loop through all Vulnerabilities in a DSD API that are associated with a given office, and
     delete them permanently.
@@ -771,6 +784,8 @@ def delete_vulnerabilities(
             "BOU", "TWC", "GSL".
         base_url (str): base url of the DSD API where these Profiles will be found (and deleted)
         name_filter (optional, str | None): Defaults to None (delete all discovered profiles).
+        verify (optional, bool): verify the API's TLS certificate. Defaults to True. Set False for
+            environments with self-signed certificates (e.g. the GSL QA microk8s VM).
 
     Returns:
         tuple[str | None, Response]: all requests.Response objects from the API, with the ID of the
@@ -787,10 +802,11 @@ def delete_vulnerabilities(
     # look up all vulnerabilities connected to this office the DSD API
     params = {"officeId": office}
     vulnerabilities = _find_vulnerabilities(
-        url, name_filter=name_filter, params=params, headers=headers, timeout=30
+        url, name_filter=name_filter, params=params, headers=headers, timeout=30, verify=verify
     )
 
     with Session() as session:
+        session.verify = verify
         logger.info(
             'Now deleting %s vulnerabilities with (office: "%s", name: ".*%s.*") from API at %s',
             len(vulnerabilities),
@@ -812,7 +828,7 @@ def delete_vulnerabilities(
 
 
 def submit_vulnerabilities(
-    vulnerabilities: list[dict], base_url: str, cookie: str | None = None
+    vulnerabilities: list[dict], base_url: str, cookie: str | None = None, verify: bool = True
 ) -> tuple[str | None, Response]:
     """Send POST HTTP(s) requests for 1 or more Vulnerability objects to a DSD URL.
 
@@ -822,6 +838,8 @@ def submit_vulnerabilities(
         cookies (optional, str | None): Cookies string from the browser of a logged-in DSD user,
             if this DSD API requires authentication. Defaults to None (do not send any auth headers
             in requests).
+        verify (optional, bool): verify the API's TLS certificate. Defaults to True. Set False for
+            environments with self-signed certificates (e.g. the GSL QA microk8s VM).
 
     Returns:
         tuple[str | None, Response]: all requests.Response objects, with the created vulnerability
@@ -837,6 +855,7 @@ def submit_vulnerabilities(
     responses: list[tuple[str | None, Response]] = []
 
     with Session() as session:
+        session.verify = verify
         for vuln in vulnerabilities:
             response = session.post(url, json=vuln, headers=headers, timeout=30)
             progress_bar.next()
@@ -861,12 +880,19 @@ def main(args: argparse.Namespace):
     """Driver function"""
     generator = ProfileGenerator()
 
+    verify = not args.insecure
+    if not verify:
+        # one warning here instead of an InsecureRequestWarning for every request
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        logger.warning("--insecure: TLS certificate verification is disabled for %s", args.base_url)
+
     if args.delete_all:
         deleted_responses = delete_vulnerabilities(
             args.office,
             base_url=args.base_url,
             cookie=args.cookies,
             name_filter=generator.PROFILE_NAME_PATTERN,
+            verify=verify,
         )
         deleted_ids = [id_ for (id_, _) in deleted_responses]
         logger.info(
@@ -889,7 +915,9 @@ def main(args: argparse.Namespace):
             args.base_url,
         )
 
-        created_responses = submit_vulnerabilities(vulns, args.base_url, args.cookies)
+        created_responses = submit_vulnerabilities(
+            vulns, args.base_url, args.cookies, verify=verify
+        )
         for id_, response in created_responses:
             if not response.ok:
                 logger.warning(
@@ -947,7 +975,7 @@ if __name__ == "__main__":
         type=int,
         default=None,
         help=(
-            "Number of Profiles to create. Defaults to None (create as many profiles as it takes "
+            "Number of Profiles to create. Defaults to None (createƒin as many profiles as it takes "
             "to use every weather variable)"
         ),
     )
@@ -976,6 +1004,15 @@ if __name__ == "__main__":
         help=(
             "Stringified Cookie (;-separated) from a logged in DSD user's browser to auth against"
             "Vulnerabilities API. Default is None (don't send any Xsrf-Token in API calls)."
+        ),
+    )
+    parser.add_argument(
+        "--insecure",
+        default=False,
+        action="store_true",
+        help=(
+            "Skip TLS certificate verification of --base_url. Needed for environments with "
+            "self-signed certificates (e.g. the GSL QA microk8s VM). Defaults to False (verify)."
         ),
     )
     parser.add_argument(
