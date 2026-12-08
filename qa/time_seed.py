@@ -165,6 +165,11 @@ def main() -> int:
     parser.add_argument("--csv", default=None, help="also write per-profile timings to this CSV file")
     parser.add_argument("--insecure", action="store_true",
                         help="skip TLS certificate verification (QA uses self-signed certificates)")
+    parser.add_argument("--conus_bounds", default="outline", choices=("outline", "grid"),
+                        help="where CONUS profiles may be placed (default: outline of the lower 48)")
+    parser.add_argument("--scheduled_count", type=int, default=1,
+                        help="profiles that start after the end of the forecast, so they are "
+                             "SCHEDULED (default: 1); all others start inside it")
     args = parser.parse_args()
 
     verify = not args.insecure
@@ -173,9 +178,9 @@ def main() -> int:
     done_statuses = {s.strip().upper() for s in args.done_statuses.split(",") if s.strip()}
 
     gen_module = load_generator()
-    vulns = gen_module.ProfileGenerator().generate_vulnerabilities(
+    vulns = gen_module.ProfileGenerator(conus_bounds=args.conus_bounds).generate_vulnerabilities(
         args.office, count=args.count, region=args.region,
-        max_severity_levels=args.max_severity_levels,
+        max_severity_levels=args.max_severity_levels, scheduled_count=args.scheduled_count,
     )
     print(f"{utc_stamp()}  submitting {len(vulns)} profiles to {args.base_url} (office {args.office})")
 

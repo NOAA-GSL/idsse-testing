@@ -10,6 +10,9 @@
 #   make seed COUNT=10 REGION=CONUS LEVELS=2   create test profiles through the DSD API
 #   or make time COUNT=10 REGION=CONUS ...     the same profiles, but timed until they show in the UI
 #                                              (accepted -> visible -> done, per status, optional CSV)
+#   or make diagnose COUNT=20 REGION=CONUS     the same profiles, then explain every failure from the
+#                                              service logs (writes a report directory)
+#   make explain SINCE=2h                      explain failures of test profiles already in DSD
 #   make ui                                    print the URLs to inspect by hand
 #   make status                                profiles reached the proxy store and EPM, queues drained
 #   make clean                                 delete the generated test profiles (light reset),
@@ -45,6 +48,10 @@ OFFICE ?= GSL
 COUNT  ?=
 REGION ?=
 LEVELS ?= 1
+# CONUS_BOUNDS: outline (default; lower 48 only) or grid (the whole NBM CONUS grid)
+CONUS_BOUNDS ?= outline
+# SCHEDULED: profiles that start after the end of the NBM forecast, so they are SCHEDULED (default 1)
+SCHEDULED ?= 1
 
 # --- `time` options -----------------------------------------------------------------------------
 # INTERVAL: seconds between polls of /eventportfolios. TIMEOUT: give up after this many seconds.
@@ -53,6 +60,13 @@ INTERVAL ?= 5
 TIMEOUT  ?= 1800
 DONE     ?= COMPLETE,SCHEDULED,FAILED
 CSV      ?=
+
+# --- `diagnose` / `explain` options -------------------------------------------------------------
+# WAIT: how long `diagnose` waits for portfolios. SINCE: how far back `explain` reads logs.
+# OUT: report directory (default diagnose-<UTC time>, created in the current directory).
+WAIT  ?= 15m
+SINCE ?= 2h
+OUT   ?=
 
 # --- UIs ----------------------------------------------------------------------------------------
 # ArgoCD has no ingress in QA; argocd-server is exposed as a NodePort (443 -> 32339)
@@ -71,12 +85,12 @@ PURGE_QUEUES = criteria_data|input_criteria_data|event_port_queue|new_data|_crit
 # --- services `watch` follows (app labels) ------------------------------------------------------
 WATCH_APPS = dsd,nwsc-proxy,nwsc-gateway-web,nwsc-gateway-newdata,ep-manager,ep-webservice,risk-processor,input-risk-processor,data-access,data-access-web
 
-.PHONY: help guard status seed time clean reset watch ui
+.PHONY: help guard status seed time diagnose explain clean reset watch ui
 
 help: ## list targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-8s %s\n", $$1, $$2}'
 	@echo ""
-	@echo "  seed options: OFFICE=$(OFFICE) COUNT=<n> REGION=<CONUS|ALASKA|...> LEVELS=<1-4>"
+	@echo "  seed options: OFFICE=$(OFFICE) COUNT=<n> REGION=<CONUS|ALASKA|...> LEVELS=<1-4> CONUS_BOUNDS=<outline|grid> SCHEDULED=<n>"
 
 guard: ## check that the kubeconfig points at the QA VM before touching anything
 	@test -f "$(KUBECONFIG)" || { echo "guard: $(KUBECONFIG) not found"; exit 1; }
@@ -110,13 +124,25 @@ status: guard ## pods, queue depths, how much data each store holds
 seed: guard ## create test profiles through the DSD API: make seed COUNT=10 REGION=CONUS LEVELS=2
 	$(GEN) --office $(OFFICE) --base_url $(API) --insecure \
 	  $(if $(COUNT),--count $(COUNT)) $(if $(REGION),--region $(REGION)) \
-	  --max_severity_levels $(LEVELS)
+	  --max_severity_levels $(LEVELS) --conus_bounds $(CONUS_BOUNDS) --scheduled_count $(SCHEDULED)
 
 time: guard ## seed and time each stage until profiles show in the UI: make time COUNT=10 REGION=CONUS LEVELS=2
 	$(PY) $(CURDIR)/time_seed.py --office $(OFFICE) --base_url $(API) --insecure \
 	  $(if $(COUNT),--count $(COUNT)) $(if $(REGION),--region $(REGION)) \
 	  --max_severity_levels $(LEVELS) --interval $(INTERVAL) --timeout $(TIMEOUT) \
-	  --done_statuses $(DONE) $(if $(CSV),--csv $(CSV))
+	  --done_statuses $(DONE) --conus_bounds $(CONUS_BOUNDS) --scheduled_count $(SCHEDULED) $(if $(CSV),--csv $(CSV))
+
+diagnose: guard ## submit COUNT profiles, wait, then explain every failure: make diagnose COUNT=20 REGION=CONUS
+	$(PY) $(CURDIR)/diagnose_profiles.py --office $(OFFICE) --base_url $(API) --insecure --submit \
+	  $(if $(COUNT),--count $(COUNT)) $(if $(REGION),--region $(REGION)) \
+	  --max_severity_levels $(LEVELS) --conus_bounds $(CONUS_BOUNDS) --scheduled_count $(SCHEDULED) --wait $(WAIT) \
+	  --kubeconfig $(KUBECONFIG) --context $(CONTEXT) --qa_server $(QA_SERVER) --namespace $(NS) \
+	  $(if $(OUT),--out_dir $(OUT))
+
+explain: guard ## explain failures of the test profiles already in DSD, from logs since SINCE: make explain SINCE=2h
+	$(PY) $(CURDIR)/diagnose_profiles.py --office $(OFFICE) --base_url $(API) --insecure --since $(SINCE) \
+	  --kubeconfig $(KUBECONFIG) --context $(CONTEXT) --qa_server $(QA_SERVER) --namespace $(NS) \
+	  $(if $(OUT),--out_dir $(OUT))
 
 clean: guard ## delete the generated test profiles for OFFICE (light reset, through the DSD API; may not reach EPM)
 	$(GEN) --office $(OFFICE) --base_url $(API) --insecure --delete_all

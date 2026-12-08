@@ -36,6 +36,14 @@ Optional arguments:
 - `--insecure`:
     Skip TLS certificate verification of `--base_url`. Needed for environments that use
     self-signed certificates, such as the GSL QA microk8s VM. Off by default.
+- `--scheduled_count`:
+    How many profiles start after the end of the current NBM forecast (12-17 days out), so their
+    portfolios are SCHEDULED. Defaults to 1. All other profiles start within the next
+    `--monitoring_horizon_hours` (default 192, i.e. 8 days) and are processed right away.
+- `--conus_bounds`:
+    Where CONUS profiles may be placed. `outline` (default) keeps every vertex inside a simplified
+    outline of the lower 48 states, excluding the Great Lakes, so profiles don't land in Canada,
+    Mexico or the ocean. `grid` restores the old behavior: anywhere on the NBM CONUS grid.
 """
 
 import argparse
@@ -58,6 +66,108 @@ logger = logging.getLogger(__name__)
 
 # constants
 MILES_TO_METERS = 1609.344
+
+# Simplified outline of the lower 48 states as (lon, lat), clockwise from Cape Flattery, WA.
+# Rough by design (test data only): it follows the 49th parallel, the middle of the Great Lakes
+# and St. Lawrence, the Maine border, the Atlantic and Gulf coasts, the Rio Grande and Mexico land
+# border, and the Pacific coast. Points near a coast or border can be off by a few miles.
+CONUS_OUTLINE = [
+    # northern border, west to east (49th parallel, then the Great Lakes and St. Lawrence)
+    (-124.73, 48.38), (-123.25, 48.28), (-123.03, 48.83), (-122.75, 49.0),
+    (-95.15, 49.0), (-95.15, 49.38), (-94.82, 49.32), (-94.64, 48.72), (-93.25, 48.63),
+    (-92.0, 48.35), (-90.75, 48.1), (-89.6, 47.97),
+    (-88.4, 48.3), (-86.5, 47.7), (-84.8, 46.9),
+    (-84.35, 46.5), (-83.6, 46.1), (-83.4, 45.3),
+    (-82.5, 44.0), (-82.42, 43.0), (-82.5, 42.6), (-83.12, 42.05),
+    (-82.0, 41.7), (-80.5, 42.3), (-79.76, 42.5), (-78.9, 42.9),
+    (-79.05, 43.25), (-78.0, 43.6), (-76.8, 43.6), (-76.2, 44.2),
+    (-75.3, 44.8), (-74.7, 45.0), (-71.5, 45.0),
+    (-71.08, 45.3), (-70.4, 45.75), (-70.0, 46.7), (-69.23, 47.45),
+    (-68.3, 47.35), (-67.79, 47.07), (-67.78, 45.95), (-67.43, 45.58), (-67.0, 44.9),
+    # Atlantic coast, north to south
+    (-68.0, 44.4), (-69.4, 43.9), (-70.2, 43.6), (-70.6, 42.9), (-70.9, 42.4),
+    (-70.0, 42.05), (-69.95, 41.7), (-70.5, 41.5), (-71.9, 41.3), (-73.6, 40.9),
+    (-73.9, 40.5), (-74.0, 40.1), (-74.3, 39.5), (-74.9, 38.9), (-75.05, 38.4),
+    (-75.5, 37.6), (-75.9, 36.9), (-75.5, 35.6), (-75.5, 35.2), (-76.5, 34.6),
+    (-77.9, 33.9), (-78.9, 33.6), (-80.0, 32.6), (-80.85, 32.0), (-81.4, 30.4),
+    (-81.25, 29.6), (-80.55, 28.4), (-80.0, 26.7), (-80.1, 25.8), (-80.4, 25.15),
+    # Florida Gulf coast and the Gulf of Mexico, east to west
+    (-81.1, 25.1), (-81.8, 26.1), (-82.2, 26.9), (-82.75, 27.7), (-82.65, 28.6),
+    (-83.6, 29.85), (-84.3, 30.0), (-85.4, 29.7), (-86.5, 30.4), (-88.0, 30.4),
+    (-89.4, 30.2), (-89.35, 29.1), (-90.5, 29.1), (-91.8, 29.5), (-93.8, 29.7),
+    (-94.8, 29.3), (-96.0, 28.6), (-96.9, 28.0), (-97.3, 27.3), (-97.15, 25.95),
+    # Mexico border (Rio Grande, then the land border), east to west
+    (-97.5, 25.85), (-98.6, 26.25), (-99.1, 26.5), (-99.5, 27.5), (-100.3, 28.3),
+    (-100.7, 29.1), (-101.4, 29.8), (-102.3, 29.9), (-102.7, 29.7), (-103.1, 28.97),
+    (-103.8, 29.3), (-104.4, 29.6), (-104.9, 30.6), (-105.6, 31.1), (-106.45, 31.75),
+    (-108.2, 31.78), (-108.2, 31.33), (-111.07, 31.33), (-114.81, 32.49), (-114.72, 32.72),
+    (-117.12, 32.53),
+    # Pacific coast, south to north
+    (-117.3, 33.0), (-117.8, 33.5), (-118.5, 33.7), (-118.9, 34.0), (-119.6, 34.4),
+    (-120.6, 34.55), (-120.65, 35.2), (-121.9, 36.3), (-122.0, 36.95), (-122.5, 37.5),
+    (-123.0, 38.0), (-123.7, 38.9), (-123.8, 39.8), (-124.4, 40.45), (-124.1, 41.0),
+    (-124.25, 41.8), (-124.55, 42.8), (-124.1, 44.0), (-124.0, 45.5), (-124.1, 46.25),
+    (-124.1, 47.0), (-124.7, 47.9),
+]
+
+# Rough outlines of the Great Lakes as (lon, lat). CONUS_OUTLINE follows the border down the middle
+# of the lakes, so these are cut out of it to keep profiles off open water.
+GREAT_LAKES = {
+    "Superior": [
+        (-92.05, 46.72), (-91.0, 46.92), (-90.4, 46.62), (-89.6, 46.9), (-88.5, 47.0),
+        (-88.0, 47.4), (-87.4, 46.55), (-86.4, 46.45), (-85.0, 46.75), (-84.62, 46.48),
+        (-84.75, 47.4), (-85.9, 47.95), (-86.9, 48.7), (-88.3, 48.8), (-89.3, 48.35),
+        (-90.1, 47.9), (-91.5, 47.25),
+    ],
+    "Michigan": [
+        (-87.52, 41.72), (-87.2, 41.65), (-86.75, 41.9), (-86.4, 42.4), (-86.25, 43.0),
+        (-86.5, 43.7), (-86.25, 44.6), (-85.6, 45.25), (-85.0, 45.75), (-84.75, 45.85),
+        (-85.6, 46.0), (-86.6, 45.85), (-87.15, 45.3), (-87.5, 44.6), (-87.7, 43.8),
+        (-87.85, 43.0), (-87.8, 42.4), (-87.62, 42.0),
+    ],
+    "Huron": [
+        (-82.45, 43.05), (-81.75, 43.35), (-81.7, 44.1), (-81.3, 44.95), (-81.75, 45.3),
+        (-82.5, 45.8), (-83.6, 46.05), (-84.6, 45.85), (-84.2, 45.5), (-83.4, 45.05),
+        (-83.3, 44.35), (-83.9, 43.95), (-83.6, 43.7), (-82.9, 44.0), (-82.6, 43.5),
+    ],
+    "Erie": [
+        (-83.45, 41.72), (-82.7, 41.45), (-81.75, 41.52), (-80.6, 41.92), (-79.8, 42.27),
+        (-78.92, 42.82), (-79.3, 42.86), (-80.4, 42.62), (-81.6, 42.65), (-82.5, 42.0),
+        (-83.12, 42.0),
+    ],
+    "Ontario": [
+        (-79.75, 43.28), (-79.1, 43.25), (-77.6, 43.27), (-76.4, 43.52), (-76.25, 44.1),
+        (-77.0, 43.95), (-78.4, 43.95), (-79.35, 43.65),
+    ],
+}
+
+
+def _point_in_polygon(lon: float, lat: float, polygon: list[tuple[float, float]]) -> bool:
+    """Even-odd (ray casting) test: is (lon, lat) inside the simple `polygon` of (lon, lat)?"""
+    inside = False
+    j = len(polygon) - 1
+    for i, (xi, yi) in enumerate(polygon):
+        xj, yj = polygon[j]
+        if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def point_in_conus(lon: float, lat: float) -> bool:
+    """True if (lon, lat) is inside CONUS_OUTLINE and not on one of the GREAT_LAKES."""
+    return _point_in_polygon(lon, lat, CONUS_OUTLINE) and not any(
+        _point_in_polygon(lon, lat, lake) for lake in GREAT_LAKES.values()
+    )
+
+
+def _iter_positions(coordinates) -> Generator[tuple[float, float], None, None]:
+    """Yield every (lon, lat) position in GeoJSON Point / LineString / Polygon coordinates."""
+    if coordinates and isinstance(coordinates[0], (int, float)):
+        yield coordinates[0], coordinates[1]
+        return
+    for item in coordinates:
+        yield from _iter_positions(item)
 
 
 class ProgressBar:
@@ -315,8 +425,36 @@ class ProfileGenerator:
     # prefix to insert into each generated Profile so to easily identify (and destroy) them
     PROFILE_NAME_PATTERN = "Regression Test"
 
-    def __init__(self, seed: int | None = None):
+    # Profile start times. NBM forecasts reach about 11 days (~264 h) past their issue time; in QA
+    # (Dec 2026) the newest issue reached 258 h (10.7 days) ahead of now. A profile whose whole
+    # active window is after the end of the forecast gets no data and its portfolio is SCHEDULED.
+    #  - MONITORING_HORIZON_HOURS: normal profiles start between now and this many hours from now.
+    #    8 days leaves room for an older issue and for DAS lagging behind the newest one.
+    #  - SCHEDULED_START_HOURS: the profiles meant to be SCHEDULED start in this range (12-17 days),
+    #    safely after the end of any current forecast.
+    MONITORING_HORIZON_HOURS = 8 * 24
+    SCHEDULED_START_HOURS = (12 * 24, 17 * 24)
+
+    # how many shapes to try for one CONUS profile before giving up (conus_bounds="outline")
+    MAX_GEOMETRY_ATTEMPTS = 500
+    CONUS_BOUNDS_CHOICES = ("outline", "grid")
+
+    def __init__(self, seed: int | None = None, conus_bounds: str = "outline"):
+        """
+        Args:
+            seed (optional, int | None): random seed, for repeatable output. Defaults to None.
+            conus_bounds (optional, str): where CONUS profiles may be placed. "outline" (default)
+                keeps every vertex inside a simplified outline of the lower 48 states, excluding
+                the Great Lakes. "grid" uses the whole NBM CONUS grid, which also covers parts of
+                Canada, Mexico and the ocean.
+        """
+        if conus_bounds not in self.CONUS_BOUNDS_CHOICES:
+            raise ValueError(
+                f"Unexpected conus_bounds: {conus_bounds}; must be one of "
+                f"{', '.join(self.CONUS_BOUNDS_CHOICES)}"
+            )
         self._rand = random.Random(seed)
+        self._conus_bounds = conus_bounds
 
     def generate_vulnerabilities(
         self,
@@ -325,6 +463,8 @@ class ProfileGenerator:
         region: str | None = None,
         *,
         max_severity_levels: int = 1,
+        scheduled_count: int = 1,
+        monitoring_horizon_hours: int | None = None,
     ) -> list[dict]:
         """Generate `count` number of random vulnerability JSONs.
 
@@ -341,6 +481,13 @@ class ProfileGenerator:
                 Vulnerability will create 1-4 severity levels (randomly chosen) for each weather
                 hazard. Defaults to 1 (all Vulnerabilities may only generate a single severity
                 level/threshold for each weather hazard).
+            scheduled_count (optional, int): how many Vulnerabilities start after the end of the
+                current NBM forecast, so the Risk Processor has no data for them yet and labels
+                their portfolios SCHEDULED. They start SCHEDULED_START_HOURS from now. Capped at
+                the number generated. Defaults to 1.
+            monitoring_horizon_hours (optional, int | None): every other Vulnerability starts
+                between now and this many hours from now, inside the forecast so it is processed
+                right away. Defaults to None (use MONITORING_HORIZON_HOURS).
         """
         if region and region not in self.NBM_PROJECTIONS:
             raise ValueError(
@@ -348,16 +495,27 @@ class ProfileGenerator:
             )
         hazard_list = self._generate_field_groups(count)
 
-        # name each profile using a random, unique color (no replacement)
-        remaining_names = self._COLORS
+        # name each profile using a random, unique color (no replacement). Copy the class-level list
+        # so names popped here don't use up the colors for later calls or other generators.
+        remaining_names = list(self._COLORS)
         self._rand.shuffle(remaining_names)
 
         vulnerabilities: list[dict] = []
 
-        for selected_fields in hazard_list:
-            # generate a random start time between now and 17 days from now,
-            # and random end time between 1 and 45 days after that
-            start = datetime.now(timezone.utc) + timedelta(hours=self._rand.randint(0, 17 * 24))
+        # pick which profiles start after the end of the forecast (these become SCHEDULED)
+        horizon = monitoring_horizon_hours or self.MONITORING_HORIZON_HOURS
+        scheduled = set(
+            self._rand.sample(range(len(hazard_list)), max(0, min(scheduled_count, len(hazard_list))))
+        )
+
+        for index, selected_fields in enumerate(hazard_list):
+            # start inside the current forecast (processed now), or for the chosen few after its end
+            # (SCHEDULED); end a random 1 hour to 45 days after the start
+            if index in scheduled:
+                start_hours = self._rand.randint(*self.SCHEDULED_START_HOURS)
+            else:
+                start_hours = self._rand.randint(0, horizon)
+            start = datetime.now(timezone.utc) + timedelta(hours=start_hours)
             start = start.replace(minute=0, second=0, microsecond=0)  # round to nearest hour
             end = start + timedelta(hours=self._rand.randint(1, 45 * 24))
 
@@ -510,18 +668,35 @@ class ProfileGenerator:
                 f"{region} grid is too small for a {width / MILES_TO_METERS:.1f}-mile geometry"
             )
 
-        center = (
-            self._generate_center_coord(width, x0, x1, projection["dx"]),
-            self._generate_center_coord(width, y0, y1, projection["dy"]),
-        )
+        # The NBM CONUS grid is a rectangle that also covers southern Canada, northern Mexico and
+        # open ocean. With conus_bounds="outline", keep drawing shapes until every vertex falls
+        # inside a simplified outline of the lower 48 states (and outside the Great Lakes).
+        check_outline = region == "CONUS" and self._conus_bounds == "outline"
+        for attempt in range(1, self.MAX_GEOMETRY_ATTEMPTS + 1):
+            center = (
+                self._generate_center_coord(width, x0, x1, projection["dx"]),
+                self._generate_center_coord(width, y0, y1, projection["dy"]),
+            )
 
-        shape_type = self._rand.choice(("Point", "LineString", "Polygon"))
-        if shape_type == "Point":
-            coordinates = list(to_lonlat.transform(*center))
-        elif shape_type == "LineString":
-            coordinates = self._generate_line_string_coords(center, width, to_lonlat)
+            shape_type = self._rand.choice(("Point", "LineString", "Polygon"))
+            if shape_type == "Point":
+                coordinates = list(to_lonlat.transform(*center))
+            elif shape_type == "LineString":
+                coordinates = self._generate_line_string_coords(center, width, to_lonlat)
+            else:
+                coordinates = self._generate_polygon_coords(center, width, to_lonlat)
+
+            if not check_outline or all(
+                point_in_conus(lon, lat) for lon, lat in _iter_positions(coordinates)
+            ):
+                break
         else:
-            coordinates = self._generate_polygon_coords(center, width, to_lonlat)
+            raise ValueError(
+                f"Could not place a {width / MILES_TO_METERS:.1f}-mile {shape_type} inside the "
+                f"CONUS outline after {self.MAX_GEOMETRY_ATTEMPTS} attempts"
+            )
+        if check_outline and attempt > 1:
+            logger.debug("CONUS geometry placed after %s attempts", attempt)
 
         # coerce result's precision to be less than 5-6 decimals (DSD doesn't support more)
         coordinates = self._round_nested_list(coordinates, self.GEO_PRECISION)
@@ -878,7 +1053,7 @@ def submit_vulnerabilities(
 
 def main(args: argparse.Namespace):
     """Driver function"""
-    generator = ProfileGenerator()
+    generator = ProfileGenerator(conus_bounds=args.conus_bounds)
 
     verify = not args.insecure
     if not verify:
@@ -904,6 +1079,8 @@ def main(args: argparse.Namespace):
         count=args.count,
         region=args.region,
         max_severity_levels=args.max_severity_levels,
+        scheduled_count=args.scheduled_count,
+        monitoring_horizon_hours=args.monitoring_horizon_hours,
     )
 
     if not (output_file := args.out_file):
@@ -955,7 +1132,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--office", required=True, help="The NWS officeId to assign each Profile to, e.g. `BOU`"
+        "--office", required=True, help="The NWS officeId to assign each Profile to, e.g. `GSL`"
     )
     parser.add_argument(
         "--base_url",
@@ -1004,6 +1181,34 @@ if __name__ == "__main__":
         help=(
             "Stringified Cookie (;-separated) from a logged in DSD user's browser to auth against"
             "Vulnerabilities API. Default is None (don't send any Xsrf-Token in API calls)."
+        ),
+    )
+    parser.add_argument(
+        "--scheduled_count",
+        type=int,
+        default=1,
+        help=(
+            "How many profiles start after the end of the current NBM forecast, so their portfolios "
+            "are SCHEDULED. All other profiles start inside the forecast. Defaults to 1."
+        ),
+    )
+    parser.add_argument(
+        "--monitoring_horizon_hours",
+        type=int,
+        default=None,
+        help=(
+            "Non-scheduled profiles start between now and this many hours from now. Defaults to "
+            f"{ProfileGenerator.MONITORING_HORIZON_HOURS} (8 days, inside the ~11-day NBM forecast)."
+        ),
+    )
+    parser.add_argument(
+        "--conus_bounds",
+        default="outline",
+        choices=ProfileGenerator.CONUS_BOUNDS_CHOICES,
+        help=(
+            "Where CONUS profiles may be placed. 'outline' (default) keeps every vertex inside a "
+            "simplified outline of the lower 48 states, excluding the Great Lakes. 'grid' uses the "
+            "whole NBM CONUS grid, which also covers parts of Canada, Mexico and the ocean."
         ),
     )
     parser.add_argument(
