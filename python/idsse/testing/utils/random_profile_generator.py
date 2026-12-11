@@ -71,6 +71,7 @@ MILES_TO_METERS = 1609.344
 # Rough by design (test data only): it follows the 49th parallel, the middle of the Great Lakes
 # and St. Lawrence, the Maine border, the Atlantic and Gulf coasts, the Rio Grande and Mexico land
 # border, and the Pacific coast. Points near a coast or border can be off by a few miles.
+# fmt: off
 CONUS_OUTLINE = [
     # northern border, west to east (49th parallel, then the Great Lakes and St. Lawrence)
     (-124.73, 48.38), (-123.25, 48.28), (-123.03, 48.83), (-122.75, 49.0),
@@ -140,6 +141,7 @@ GREAT_LAKES = {
         (-77.0, 43.95), (-78.4, 43.95), (-79.35, 43.65),
     ],
 }
+# fmt: on
 
 
 def _point_in_polygon(lon: float, lat: float, polygon: list[tuple[float, float]]) -> bool:
@@ -236,27 +238,27 @@ class ProfileGenerator:
             "hazard_type": "elevated_fire_danger",
             "units": {"Fahrenheit": (-20, 80), "Celsius": (-29, 27)},
         },
-        "HeatIdx": {
-            "hazard_type": "extreme_heat",
-            "units": {"Fahrenheit": (70, 130), "Celsius": (21, 54)},
-            "unsupported_regions": ["GUAM"],
-        },
-        # BUG: change this to FreezingRain:<x> once DAS supports it
-        "Ice:1HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
-        "Ice:6HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
-        "Ice:24HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
+        # "HeatIdx": {
+        #     "hazard_type": "extreme_heat",
+        #     "units": {"Fahrenheit": (70, 130), "Celsius": (21, 54)},
+        #     "unsupported_regions": ["GUAM"],
+        # },
+        # BUG: change this to FreezingRain: once DAS supports it
+        # "Ice:1HR": {
+        #     "hazard_type": "ice_freezing_rain",
+        #     "units": {"Inches": (0.01, 1)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        # },
+        # "Ice:6HR": {
+        #     "hazard_type": "ice_freezing_rain",
+        #     "units": {"Inches": (0.01, 1)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        # },
+        # "Ice:24HR": {
+        #     "hazard_type": "ice_freezing_rain",
+        #     "units": {"Inches": (0.01, 1)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        # },
         # "MaxTemp": {
         #     "hazard_type": "extreme_heat",
         #     "units": {"Fahrenheit": (-30, 120), "Celsius": (-34, 49)},
@@ -505,7 +507,9 @@ class ProfileGenerator:
         # pick which profiles start after the end of the forecast (these become SCHEDULED)
         horizon = monitoring_horizon_hours or self.MONITORING_HORIZON_HOURS
         scheduled = set(
-            self._rand.sample(range(len(hazard_list)), max(0, min(scheduled_count, len(hazard_list))))
+            self._rand.sample(
+                range(len(hazard_list)), max(0, min(scheduled_count, len(hazard_list)))
+            )
         )
 
         for index, selected_fields in enumerate(hazard_list):
@@ -747,7 +751,6 @@ class ProfileGenerator:
     def _generate_line_string_coords(
         self, center: tuple[float, float], length: int, transformer: Transformer
     ) -> list[tuple[float, float]]:
-        # WARNING: untested slop code
         center_x, center_y = center
         half_length = length / 2
 
@@ -973,6 +976,8 @@ def delete_vulnerabilities(
     cookie_vals = _parse_cookie_string(cookie)
     headers = {**cookie_vals, "Content-Type": "application/json"}
     url = f"{base_url}/vulnerabilities"
+    # hack: GSL internal environments (e.g. wids-idsse-1) cannot handle SSL verification
+    verify = not url.startswith("https://wids-idsse")
 
     # look up all vulnerabilities connected to this office the DSD API
     params = {"officeId": office}
@@ -995,7 +1000,9 @@ def delete_vulnerabilities(
         # loop through all discovered Vulnerabilities and send DELETE request for each one
         for id_ in [v["id"] for v in vulnerabilities]:
             delete_url = f"{url}/{id_}"
-            delete_response = session.delete(delete_url, headers=headers, timeout=30)
+            delete_response = session.delete(
+                delete_url, headers=headers, timeout=30, verify=verify
+            )
             progress_bar.next()
             responses.append((id_, delete_response))
 
@@ -1024,6 +1031,8 @@ def submit_vulnerabilities(
     cookie_vals = _parse_cookie_string(cookie)
     headers = {**cookie_vals, "Content-Type": "application/json"}
     url = f"{base_url}/vulnerabilities"
+    # hack: GSL internal environments (e.g. wids-idsse-1) cannot handle SSL verification
+    verify = not url.startswith("https://wids-idsse")
 
     logger.info("Now creating %s vulnerabilities in API at %s", len(vulnerabilities), url)
     progress_bar = ProgressBar(size=len(vulnerabilities), width=100)
@@ -1032,7 +1041,7 @@ def submit_vulnerabilities(
     with Session() as session:
         session.verify = verify
         for vuln in vulnerabilities:
-            response = session.post(url, json=vuln, headers=headers, timeout=30)
+            response = session.post(url, json=vuln, headers=headers, timeout=30, verify=verify)
             progress_bar.next()
 
             new_id = None
@@ -1059,7 +1068,9 @@ def main(args: argparse.Namespace):
     if not verify:
         # one warning here instead of an InsecureRequestWarning for every request
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        logger.warning("--insecure: TLS certificate verification is disabled for %s", args.base_url)
+        logger.warning(
+            "--insecure: TLS certificate verification is disabled for %s", args.base_url
+        )
 
     if args.delete_all:
         deleted_responses = delete_vulnerabilities(
