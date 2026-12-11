@@ -141,7 +141,8 @@ GREAT_LAKES = {
         (-77.0, 43.95), (-78.4, 43.95), (-79.35, 43.65),
     ],
 }
-# fmt: off
+# fmt: on
+
 
 def _point_in_polygon(lon: float, lat: float, polygon: list[tuple[float, float]]) -> bool:
     """Even-odd (ray casting) test: is (lon, lat) inside the simple `polygon` of (lon, lat)?"""
@@ -506,7 +507,9 @@ class ProfileGenerator:
         # pick which profiles start after the end of the forecast (these become SCHEDULED)
         horizon = monitoring_horizon_hours or self.MONITORING_HORIZON_HOURS
         scheduled = set(
-            self._rand.sample(range(len(hazard_list)), max(0, min(scheduled_count, len(hazard_list))))
+            self._rand.sample(
+                range(len(hazard_list)), max(0, min(scheduled_count, len(hazard_list)))
+            )
         )
 
         for index, selected_fields in enumerate(hazard_list):
@@ -1065,7 +1068,9 @@ def main(args: argparse.Namespace):
     if not verify:
         # one warning here instead of an InsecureRequestWarning for every request
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        logger.warning("--insecure: TLS certificate verification is disabled for %s", args.base_url)
+        logger.warning(
+            "--insecure: TLS certificate verification is disabled for %s", args.base_url
+        )
 
     if args.delete_all:
         deleted_responses = delete_vulnerabilities(
