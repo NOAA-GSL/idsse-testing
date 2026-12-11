@@ -258,6 +258,16 @@ class ProfileGenerator:
             "units": {"Inches": (0.01, 1)},
             "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
         },
+        "FreezingRain:48HR": {
+            "hazard_type": "ice_freezing_rain",
+            "units": {"Inches": (0.01, 1)},
+            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        },
+        # "FreezingSpray": {
+        #     "hazard_type": "high_waves_surf",
+        #     "units": {"Index": (1, 2)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        # },
         "MaxTemp": {
             "hazard_type": "extreme_heat",
             "units": {"Fahrenheit": (-30, 120), "Celsius": (-34, 49)},
@@ -747,27 +757,43 @@ class ProfileGenerator:
         return low + (high - low) * self._rand.betavariate(2, 2)
 
     def _generate_line_string_coords(
-        self, center: tuple[float, float], length: int, transformer: Transformer
+        self,
+        center: tuple[float, float],
+        length: float,
+        transformer: Transformer,
+        *,
+        length_scale: float = 2.0,
     ) -> list[tuple[float, float]]:
+        # pylint: disable=too-many-locals
+        # WARNING: untested slop code
+        if length <= 0 or length_scale <= 0:
+            raise ValueError("length and length_scale must be positive")
+
         center_x, center_y = center
-        half_length = length / 2
+        route_length = length * length_scale
+        count = self._rand.randint(40, 100)
+        angle = self._rand.uniform(0, 2 * math.pi)
 
-        # LineString: 5-30 ordered vertices, with modest sideways variation.
-        count = self._rand.randint(5, 30)
-        cross_half_width = half_length * self._rand.uniform(0.08, 0.2)
-        line_points: list[tuple[float]] = []
+        # Small, smooth variation; the sine terms keep both endpoints on
+        # the underlying straight line.
+        amplitude = route_length * self._rand.uniform(0.005, 0.02)
+        bends = [self._rand.uniform(-1, 1) for _ in range(3)]
+        weights = (0.65, 0.25, 0.10)
 
+        coords = []
         for i in range(count):
-            along = -half_length + 2 * half_length * i / (count - 1)
-            across = self._rand.uniform(-cross_half_width, cross_half_width)
+            t = i / (count - 1)
+            along = (t - 0.5) * route_length
+            across = amplitude * sum(
+                weight * bend * math.sin(k * math.pi * t)
+                for k, (weight, bend) in enumerate(zip(weights, bends), start=1)
+            )
 
-            # randomly choose to make LineString progress in x direction or y direction
-            if self._rand.choice((False, True)):
-                line_points.append((center_x + across, center_y + along))
-            else:
-                line_points.append((center_x + along, center_y + across))
+            x = center_x + along * math.cos(angle) - across * math.sin(angle)
+            y = center_y + along * math.sin(angle) + across * math.cos(angle)
+            coords.append(transformer.transform(x, y))
 
-        return [list(transformer.transform(x, y)) for x, y in line_points]
+        return coords
 
     def _generate_polygon_coords(
         self, center: tuple[float, float], width: int, transformer: Transformer
