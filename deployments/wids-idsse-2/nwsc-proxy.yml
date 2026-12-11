@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nwsc-proxy-deployment
+  namespace: idsse
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nwsc-proxy
+  template:
+    metadata:
+      labels:
+        app: nwsc-proxy
+    spec:
+      containers:
+      - name: nwsc-proxy
+        # the build-package-release workflow sets this tag to release-<short sha> on the release branch
+        image: ghcr.io/noaa-gsl/idss/service/ims-gateway/proxy:release
+        imagePullPolicy: Always
+        # The release image's entrypoint doesn't pass --base_dir (the dev image does), and the service
+        # requires it when run directly. Profiles go on the QA share-data volume so the ones criteria
+        # builder generates survive pod restarts (the release image has no canned profiles).
+        # The directory is created on startup if it doesn't exist.
+        args: ["--base_dir=/share_data/profiles"]
+        env:
+        - name: BASE_DIR # only read when running under gunicorn; kept in step with --base_dir
+          value: "/share_data/profiles"
+        resources:
+          requests:
+            memory: 64Mi
+            cpu: 10m
+          limits:
+            memory: 128Mi
+            cpu: 100m
+        ports:
+          - containerPort: 5000
+            name: service
+        volumeMounts:
+          - mountPath: /share_data
+            name: share-data-storage
+      restartPolicy: Always
+      imagePullSecrets:
+        - name: ghcr-io-dockerconfig
+      volumes:
+      - name: share-data-storage
+        persistentVolumeClaim:
+          claimName: share-data-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nwscproxy
+  namespace: idsse
+spec:
+  # ClusterIP is internal to k8s only
+  type: ClusterIP
+  selector:
+    app: nwsc-proxy
+  ports:
+    - name: service
+      port: 5000
+      targetPort: 5000

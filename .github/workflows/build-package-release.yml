@@ -5,78 +5,90 @@ on:
     branches: [ release ]
 
 env:
-  DEV_REGISTRY: ghcr.io/noaa-gsl/idss/service/ims-gateway
+  REGISTRY: ghcr.io/noaa-gsl/idss/service/ims-gateway
 
 jobs:
+  # -------------------------------------------------------
+  # Build the NWSC proxy release image
+  # -------------------------------------------------------
   build:
-      runs-on: ubuntu-latest
-      strategy:
-        fail-fast: true
-        matrix:
-          app:
-            - proxy
-      steps:
+    name: Build ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - app: proxy
+            dockerfile: ./docker/nwsc_proxy/release/Dockerfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v1
-        with:
-          registry: ghcr.io
-          username: ${{github.actor}}
-          password: ${{secrets.GITHUB_TOKEN}}
-
-      - name: Checkout Code
-        uses: actions/checkout@v3
-
-      - name: Set ENV Variables
+      - name: Set build env
         shell: bash
         run: |
           DATE=$(git show -s --format=%cd --date=format:'%Y-%m-%d.%H:%M:%S.%z' ${{ github.sha }})
-            if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-              # PR build
-              echo "BRANCH=${GITHUB_HEAD_REF}" >> $GITHUB_ENV
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            if [[ "${GITHUB_REF}" == *"heads"* ]]; then
+              echo "BRANCH=${GITHUB_REF#refs/heads/}" >> $GITHUB_ENV
               echo "VERSION=dev-${{ github.sha }}-$DATE" >> $GITHUB_ENV
-            elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-              # Handle differences between branches/tags
-              if [[ "${GITHUB_REF}" == *"heads"* ]]; then
-                # Branch build
-                echo "BRANCH=${GITHUB_REF#refs/heads/}" >> $GITHUB_ENV
-                echo "VERSION=dev-${{ github.sha }}-$DATE" >> $GITHUB_ENV
-              elif [[ "${GITHUB_REF}" == *"tags"* ]]; then
-                # Tag build
-                echo "BRANCH=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
-                echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
-              else
-                echo "ERROR: Unanticipated Git Ref"
-                exit 1
-              fi
+            elif [[ "${GITHUB_REF}" == *"tags"* ]]; then
+              echo "BRANCH=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
+              echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
             else
-              echo "ERROR: Unanticipated GitHub Event"
-              exit 1
+              echo "ERROR: Unanticipated Git Ref" && exit 1
             fi
+          else
+            echo "ERROR: Unanticipated GitHub Event" && exit 1
+          fi
+          echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
 
-      - name: Create App Names
-        env:
-          APP: '${{matrix.app}}'
-        run: |
-          echo "APP_LOWERCASE=${APP,,}" >> $GITHUB_ENV
-
-      - name: Build Image
-        run: |
-          docker build \
-            --build-arg APPNAME=${{matrix.app}} \
-            --build-arg BUILDVER="${{env.VERSION}}" \
-            --build-arg COMMITBRANCH=${{env.BRANCH}} \
-            --build-arg COMMITSHA=${{github.sha}} \
-            -t ${{env.DEV_REGISTRY}}/${{env.APP_LOWERCASE}}:${{env.BRANCH}} \
-            -f ./docker/nwsc_proxy/release/Dockerfile .
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v1
+      - name: Login to GHCR
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
-          username: ${{github.actor}}
-          password: ${{secrets.GITHUB_TOKEN}}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push Image to Dev Registry
+      - name: Build and push image
         run: |
-          docker push ${{env.DEV_REGISTRY}}/${{env.APP_LOWERCASE}}:${{env.BRANCH}}
+          # release-<sha> is what deployments/wids-idsse-2 points at (set by the commit job below).
+          # The plain branch tag (release) is still pushed for deployments/release/nwsc-proxy.yml.
+          IMAGE="${{ env.REGISTRY }}/${{ matrix.app }}"
+          docker build \
+            --build-arg APPNAME=${{ matrix.app }} \
+            --build-arg BUILDVER="${{ env.VERSION }}" \
+            --build-arg COMMITBRANCH=${{ env.BRANCH }} \
+            --build-arg COMMITSHA=${{ github.sha }} \
+            -t "$IMAGE:release-${{ env.SHORT_SHA }}" \
+            -t "$IMAGE:${{ env.BRANCH }}" \
+            -f ${{ matrix.dockerfile }} .
+          docker push "$IMAGE:release-${{ env.SHORT_SHA }}"
+          docker push "$IMAGE:${{ env.BRANCH }}"
+
+  # -------------------------------------------------------
+  # After the build succeeds, point the wids-idsse-2 (QA)
+  # deployment at the new image in a single commit
+  # -------------------------------------------------------
+  commit:
+    name: Update deployment YAMLs
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Update deployment image tags
+        run: |
+          S="${GITHUB_SHA::7}"
+          echo "SHORT_SHA=${S}" >> $GITHUB_ENV
+          sed -i "s/proxy:[^ ]\+/proxy:release-${S}/g" ./deployments/wids-idsse-2/nwsc-proxy.yml
+
+      - name: Commit & push
+        # TODO: pin actions-js/push to a version tag or commit SHA instead of @master
+        # e.g. actions-js/push@v1.5.2 — floating @master is a supply-chain risk
+        uses: actions-js/push@master
+        with:
+          message: "chore: update NWSC proxy deployment yamls to release-${{ env.SHORT_SHA }}"
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          branch: release
