@@ -46,6 +46,8 @@ Optional arguments:
     Mexico or the ocean. `grid` restores the old behavior: anywhere on the NBM CONUS grid.
 """
 
+# pylint: disable=too-many-lines
+
 import argparse
 import json
 import logging
@@ -71,6 +73,7 @@ MILES_TO_METERS = 1609.344
 # Rough by design (test data only): it follows the 49th parallel, the middle of the Great Lakes
 # and St. Lawrence, the Maine border, the Atlantic and Gulf coasts, the Rio Grande and Mexico land
 # border, and the Pacific coast. Points near a coast or border can be off by a few miles.
+# fmt: off
 CONUS_OUTLINE = [
     # northern border, west to east (49th parallel, then the Great Lakes and St. Lawrence)
     (-124.73, 48.38), (-123.25, 48.28), (-123.03, 48.83), (-122.75, 49.0),
@@ -140,6 +143,7 @@ GREAT_LAKES = {
         (-77.0, 43.95), (-78.4, 43.95), (-79.35, 43.65),
     ],
 }
+# fmt: on
 
 
 def _point_in_polygon(lon: float, lat: float, polygon: list[tuple[float, float]]) -> bool:
@@ -217,7 +221,7 @@ class ProfileGenerator:
     # Field names, hazardTypes, and units from the DSD's forecastVarConfig.js.
     # Ranges for each Field contol the min and max random magnitude that will be generated; ranges
     # are roughly plausible but not guaranteed to be "impactful" or even realistic conditions.
-    # BUG: commented out fields are supported by backend, but not by DSD (as of Nov 2026)
+    # BUG: commented out fields are supported by backend, but not by DSD (as of Dec 2026)
     FIELD_SPECS = {
         "AppTemp": {
             "hazard_type": "extreme_heat",
@@ -236,43 +240,53 @@ class ProfileGenerator:
             "hazard_type": "elevated_fire_danger",
             "units": {"Fahrenheit": (-20, 80), "Celsius": (-29, 27)},
         },
-        "HeatIdx": {
-            "hazard_type": "extreme_heat",
-            "units": {"Fahrenheit": (70, 130), "Celsius": (21, 54)},
-            "unsupported_regions": ["GUAM"],
-        },
-        # BUG: change this to FreezingRain:<x> once DAS supports it
-        "Ice:1HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
-        "Ice:6HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
-        "Ice:24HR": {
-            "hazard_type": "ice_freezing_rain",
-            "units": {"Inches": (0.01, 1)},
-            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
-        },
-        # "MaxTemp": {
+        # "HeatIdx": {
         #     "hazard_type": "extreme_heat",
-        #     "units": {"Fahrenheit": (-30, 120), "Celsius": (-34, 49)},
+        #     "units": {"Fahrenheit": (70, 130), "Celsius": (21, 54)},
+        #     "unsupported_regions": ["GUAM"],
         # },
-        # "MinTemp": {
-        #     "hazard_type": "extreme_cold",
-        #     "units": {"Fahrenheit": (-50, 100), "Celsius": (-46, 38)},
+        "FreezingRain:1HR": {
+            "hazard_type": "ice_freezing_rain",
+            "units": {"Inches": (0.01, 1)},
+            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        },
+        "FreezingRain:6HR": {
+            "hazard_type": "ice_freezing_rain",
+            "units": {"Inches": (0.01, 1)},
+            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        },
+        "FreezingRain:24HR": {
+            "hazard_type": "ice_freezing_rain",
+            "units": {"Inches": (0.01, 1)},
+            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        },
+        "FreezingRain:48HR": {
+            "hazard_type": "ice_freezing_rain",
+            "units": {"Inches": (0.01, 1)},
+            "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
+        },
+        # BUG: script avoids marine points, but this variable only works in those areas
+        # "FreezingSpray": {
+        #     "hazard_type": "high_waves_surf",
+        #     "units": {"Index": (1, 2)},
+        #     "unsupported_regions": ["HAWAII", "GUAM", "PUERTO_RICO"],
         # },
-        # "MaxRh": {
-        #     "hazard_type": "elevated_fire_danger",
-        #     "units": {"Percent": (1, 100)},
-        # },
-        # "MinRh": {
-        #     "hazard_type": "elevated_fire_danger",
-        #     "units": {"Percent": (1, 100)},
-        # },
+        "MaxTemp": {
+            "hazard_type": "extreme_heat",
+            "units": {"Fahrenheit": (-30, 120), "Celsius": (-34, 49)},
+        },
+        "MinTemp": {
+            "hazard_type": "extreme_cold",
+            "units": {"Fahrenheit": (-50, 100), "Celsius": (-46, 38)},
+        },
+        "MaxRh": {
+            "hazard_type": "elevated_fire_danger",
+            "units": {"Percent": (1, 100)},
+        },
+        "MinRh": {
+            "hazard_type": "elevated_fire_danger",
+            "units": {"Percent": (1, 100)},
+        },
         "ProbThdr:1HR": {
             "hazard_type": "thunderstorms",
             "units": {"Percent": (1, 75)},
@@ -289,6 +303,10 @@ class ProfileGenerator:
         #     "hazard_type": "thunderstorms",
         #     "units": {"Percent": (1, 100)},
         # },
+        "ProbSnow": {"hazard_type": "ice_freezing_rain", "units": {"Percent": (1, 100)}},
+        "ProbFreezingRain": {"hazard_type": "ice_freezing_rain", "units": {"Percent": (1, 100)}},
+        "ProbSleet": {"hazard_type": "ice_freezing_rain", "units": {"Percent": (1, 100)}},
+        "ProbRain": {"hazard_type": "ice_freezing_rain", "units": {"Percent": (1, 100)}},
         "Precip:1HR": {
             "hazard_type": "heavy_rain",
             "units": {"Inches": (0.01, 2), "Millimeters": (0.01, 51)},
@@ -339,6 +357,7 @@ class ProfileGenerator:
             "hazard_type": "low_visibility",
             "units": {"Miles": (0.1, 10), "Kilometers": (0.1, 16)},
         },
+        # BUG: script avoids marine points, but this variable only works in those areas
         # "WaveHeight": {
         #     "hazard_type": "high_waves_surf",
         #     "units": {"Feet": (0.1, 40), "Meters": (0.1, 12)},
@@ -394,16 +413,15 @@ class ProfileGenerator:
             "firstLon": -164.9695,
             "proj": "+proj=merc +lat_ts=20.0 +lon_0=202.49515 " "+a=6371200.0 +b=6371200.0",
         },
-        # BUG: Puerto Rico is not yet supported by backend (as of Nov 2026)
-        # "PUERTO_RICO": {
-        #     "nx": 339,
-        #     "ny": 225,
-        #     "dx": 1250.0,
-        #     "dy": 1250.0,
-        #     "firstLat": 16.9775,
-        #     "firstLon": -68.0278,
-        #     "proj": "+proj=merc +lat_ts=20.0 +lon_0=293.939 " "+a=6371200.0 +b=6371200.0",
-        # },
+        "PUERTO_RICO": {
+            "nx": 339,
+            "ny": 225,
+            "dx": 1250.0,
+            "dy": 1250.0,
+            "firstLat": 16.9775,
+            "firstLon": -68.0278,
+            "proj": "+proj=merc +lat_ts=20.0 +lon_0=293.939 " "+a=6371200.0 +b=6371200.0",
+        },
         "GUAM": {
             "nx": 193,
             "ny": 193,
@@ -505,7 +523,9 @@ class ProfileGenerator:
         # pick which profiles start after the end of the forecast (these become SCHEDULED)
         horizon = monitoring_horizon_hours or self.MONITORING_HORIZON_HOURS
         scheduled = set(
-            self._rand.sample(range(len(hazard_list)), max(0, min(scheduled_count, len(hazard_list))))
+            self._rand.sample(
+                range(len(hazard_list)), max(0, min(scheduled_count, len(hazard_list)))
+            )
         )
 
         for index, selected_fields in enumerate(hazard_list):
@@ -745,28 +765,43 @@ class ProfileGenerator:
         return low + (high - low) * self._rand.betavariate(2, 2)
 
     def _generate_line_string_coords(
-        self, center: tuple[float, float], length: int, transformer: Transformer
+        self,
+        center: tuple[float, float],
+        length: float,
+        transformer: Transformer,
+        *,
+        length_scale: float = 2.0,
     ) -> list[tuple[float, float]]:
+        # pylint: disable=too-many-locals
         # WARNING: untested slop code
+        if length <= 0 or length_scale <= 0:
+            raise ValueError("length and length_scale must be positive")
+
         center_x, center_y = center
-        half_length = length / 2
+        route_length = length * length_scale
+        count = self._rand.randint(40, 100)
+        angle = self._rand.uniform(0, 2 * math.pi)
 
-        # LineString: 5-30 ordered vertices, with modest sideways variation.
-        count = self._rand.randint(5, 30)
-        cross_half_width = half_length * self._rand.uniform(0.08, 0.2)
-        line_points: list[tuple[float]] = []
+        # Small, smooth variation; the sine terms keep both endpoints on
+        # the underlying straight line.
+        amplitude = route_length * self._rand.uniform(0.005, 0.02)
+        bends = [self._rand.uniform(-1, 1) for _ in range(3)]
+        weights = (0.65, 0.25, 0.10)
 
+        coords = []
         for i in range(count):
-            along = -half_length + 2 * half_length * i / (count - 1)
-            across = self._rand.uniform(-cross_half_width, cross_half_width)
+            t = i / (count - 1)
+            along = (t - 0.5) * route_length
+            across = amplitude * sum(
+                weight * bend * math.sin(k * math.pi * t)
+                for k, (weight, bend) in enumerate(zip(weights, bends), start=1)
+            )
 
-            # randomly choose to make LineString progress in x direction or y direction
-            if self._rand.choice((False, True)):
-                line_points.append((center_x + across, center_y + along))
-            else:
-                line_points.append((center_x + along, center_y + across))
+            x = center_x + along * math.cos(angle) - across * math.sin(angle)
+            y = center_y + along * math.sin(angle) + across * math.cos(angle)
+            coords.append(transformer.transform(x, y))
 
-        return [list(transformer.transform(x, y)) for x, y in line_points]
+        return coords
 
     def _generate_polygon_coords(
         self, center: tuple[float, float], width: int, transformer: Transformer
@@ -1059,7 +1094,9 @@ def main(args: argparse.Namespace):
     if not verify:
         # one warning here instead of an InsecureRequestWarning for every request
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        logger.warning("--insecure: TLS certificate verification is disabled for %s", args.base_url)
+        logger.warning(
+            "--insecure: TLS certificate verification is disabled for %s", args.base_url
+        )
 
     if args.delete_all:
         deleted_responses = delete_vulnerabilities(
@@ -1152,8 +1189,8 @@ if __name__ == "__main__":
         type=int,
         default=None,
         help=(
-            "Number of Profiles to create. Defaults to None (createƒin as many profiles as it takes "
-            "to use every weather variable)"
+            "Number of Profiles to create. Defaults to None (creating as many profiles as it "
+            "takes to cover every weather variable)"
         ),
     )
     parser.add_argument(
@@ -1188,8 +1225,8 @@ if __name__ == "__main__":
         type=int,
         default=1,
         help=(
-            "How many profiles start after the end of the current NBM forecast, so their portfolios "
-            "are SCHEDULED. All other profiles start inside the forecast. Defaults to 1."
+            "How many profiles start after the end of the current NBM forecast, so their "
+            "portfolios are SCHEDULED. All other profiles overlap with forecast. Defaults to 1."
         ),
     )
     parser.add_argument(
@@ -1198,7 +1235,7 @@ if __name__ == "__main__":
         default=None,
         help=(
             "Non-scheduled profiles start between now and this many hours from now. Defaults to "
-            f"{ProfileGenerator.MONITORING_HORIZON_HOURS} (8 days, inside the ~11-day NBM forecast)."
+            f"{ProfileGenerator.MONITORING_HORIZON_HOURS} (inside the ~11-day NBM forecast)."
         ),
     )
     parser.add_argument(
@@ -1207,8 +1244,8 @@ if __name__ == "__main__":
         choices=ProfileGenerator.CONUS_BOUNDS_CHOICES,
         help=(
             "Where CONUS profiles may be placed. 'outline' (default) keeps every vertex inside a "
-            "simplified outline of the lower 48 states, excluding the Great Lakes. 'grid' uses the "
-            "whole NBM CONUS grid, which also covers parts of Canada, Mexico and the ocean."
+            "simplified outline of the lower 48 states, excluding the Great Lakes. 'grid' uses "
+            "entire NBM CONUS grid, which also covers parts of Canada, Mexico and the ocean."
         ),
     )
     parser.add_argument(
