@@ -150,9 +150,7 @@ def test_get_vulnerabilities_office(wrapper: AppWrapper, mock_store: Mock, mock_
     result: tuple[Response, int] = wrapper.app.view_functions["vulnerabilities"]()
 
     assert result[1] == 200
-    mock_store.return_value.get_all.assert_called_once_with(
-        include_inactive=False, office=expected_office
-    )
+    mock_store.return_value.get_all.assert_called_once_with(office=expected_office)
 
 
 def test_post_vulnerabilities(wrapper: AppWrapper, mock_store: Mock, mock_request: Mock):

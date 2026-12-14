@@ -16,7 +16,6 @@ FORECAST_VAR_CONFIG = {
             "timeWindowHours": 0,
             "units": ["Fahrenheit", "Celsius"],
         },
-        "EchoTop": {"abvName": "18dBZ ET", "timeWindowHours": 0, "units": ["KiloFeet"]},
         "HeatIdx": {
             "abvName": "Heat Index",
             "timeWindowHours": 0,
@@ -25,6 +24,9 @@ FORECAST_VAR_CONFIG = {
         "Ice:1HR": {"abvName": "Frz Rain", "timeWindowHours": 1, "units": ["Inches"]},
         "Ice:6HR": {"abvName": "Frz Rain", "timeWindowHours": 6, "units": ["Inches"]},
         "Ice:24HR": {"abvName": "Frz Rain", "timeWindowHours": 24, "units": ["Inches"]},
+        "FreezingRain": {"abvName": "Frz Rain", "timeWindowHours": 1, "units": ["Inches"]},
+        "FreezingRain:6HR": {"abvName": "Frz Rain", "timeWindowHours": 6, "units": ["Inches"]},
+        "FreezingRain:24HR": {"abvName": "Frz Rain", "timeWindowHours": 24, "units": ["Inches"]},
         "Lightning": {"abvName": "Lightning", "timeWindowHours": 0, "units": ["Lightning"]},
         "MaxTemp": {
             "abvName": "Max Temp",
@@ -40,6 +42,14 @@ FORECAST_VAR_CONFIG = {
         "MaxRh": {"abvName": "Max RH", "timeWindowHours": 24, "units": ["Percent"]},
         "MinRh": {"abvName": "Min RH", "timeWindowHours": 24, "units": ["Percent"]},
         "ProbPrecip": {"abvName": "Prob Precip", "timeWindowHours": 0, "units": ["Percent"]},
+        "ProbSnow": {"abvName": "Prob Snow", "timeWindowHours": 0, "units": ["Percent"]},
+        "ProbRain": {"abvName": "Prob Rain", "timeWindowHours": 0, "units": ["Percent"]},
+        "ProbFreezingRain": {
+            "abvName": "Prob Freezing Rain",
+            "timeWindowHours": 0,
+            "units": ["Percent"],
+        },
+        "ProbSleet": {"abvName": "Prob Sleet", "timeWindowHours": 0, "units": ["Percent"]},
         "ProbThdr:1HR": {"abvName": "Prob Thdr", "timeWindowHours": 1, "units": ["Percent"]},
         "ProbThdr:3HR": {"abvName": "Prob Thdr", "timeWindowHours": 3, "units": ["Percent"]},
         "ProbThdr:6HR": {"abvName": "Prob Thdr", "timeWindowHours": 6, "units": ["Percent"]},
@@ -47,11 +57,6 @@ FORECAST_VAR_CONFIG = {
         "Precip:1HR": {
             "abvName": "Precip",
             "timeWindowHours": 1,
-            "units": ["Inches", "Millimeters"],
-        },
-        "Precip:3HR": {
-            "abvName": "Precip",
-            "timeWindowHours": 3,
             "units": ["Inches", "Millimeters"],
         },
         "Precip:6HR": {
@@ -71,7 +76,6 @@ FORECAST_VAR_CONFIG = {
         "Snow:24HR": {"abvName": "Snow", "timeWindowHours": 24, "units": ["Inches", "Feet"]},
         "Snow:48HR": {"abvName": "Snow", "timeWindowHours": 48, "units": ["Inches", "Feet"]},
         "Temp": {"abvName": "Temp", "timeWindowHours": 0, "units": ["Fahrenheit", "Celsius"]},
-        "VIL": {"abvName": "VIL", "timeWindowHours": 0, "units": ["KgPerMeter2"]},
         "Visibility": {"abvName": "Vis", "timeWindowHours": 0, "units": ["Miles", "Kilometers"]},
         "WaveHeight": {"abvName": "Wave Hgt", "timeWindowHours": 0, "units": ["Feet", "Meters"]},
         "WBGT": {"abvName": "WBGT", "timeWindowHours": 0, "units": ["Fahrenheit", "Celsius"]},
