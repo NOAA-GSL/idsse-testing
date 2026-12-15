@@ -12,6 +12,10 @@
 #                                              (accepted -> visible -> done, per status, optional CSV)
 #   or make diagnose COUNT=20 REGION=CONUS     the same profiles, then explain every failure from the
 #                                              service logs (writes a report directory)
+#   or make hunt BATCH=10 FAILURES=5           repeat batches until FAILURES backend failures are
+#                                              collected (or MAX_BATCHES / MAX_TIME), then explain
+#                                              them once into report.md
+#   make explain HUNT=<dir>/hunt_profiles.json re-explain a finished or interrupted hunt
 #   make explain SINCE=2h                      explain failures of test profiles already in DSD
 #   make ui                                    print the URLs to inspect by hand
 #   make status                                profiles reached the proxy store and EPM, queues drained
@@ -68,6 +72,21 @@ WAIT  ?= 15m
 SINCE ?= 2h
 OUT   ?=
 
+# --- `hunt` options -----------------------------------------------------------------------------
+# BATCH profiles per round until FAILURES failures (outcomes in COUNT_AS) are collected, or
+# MAX_BATCHES rounds / MAX_TIME. HUNT_SCHEDULED: scheduled profiles per batch (0: they don't exercise
+# the backend). DELETE_OK=1 deletes each batch's successful profiles (only ones the hunt created).
+# No report is written while hunting; when it stops it runs the explain step once (report.md in the
+# hunt's directory). NO_EXPLAIN=1 skips that; run `make explain HUNT=<dir>/hunt_profiles.json` later.
+# HUNT: for `explain`, a hunt_profiles.json to explain (logs are read back to the start of that hunt).
+BATCH          ?= 10
+FAILURES       ?= 5
+MAX_BATCHES    ?= 20
+MAX_TIME       ?= 3h
+COUNT_AS       ?= submit,no_portfolio,failed
+HUNT_SCHEDULED ?= 0
+DELETE_OK      ?=
+
 # --- UIs ----------------------------------------------------------------------------------------
 # ArgoCD has no ingress in QA; argocd-server is exposed as a NodePort (443 -> 32339)
 ARGOCD_PORT ?= 32339
@@ -85,7 +104,7 @@ PURGE_QUEUES = criteria_data|input_criteria_data|event_port_queue|new_data|_crit
 # --- services `watch` follows (app labels) ------------------------------------------------------
 WATCH_APPS = dsd,nwsc-proxy,nwsc-gateway-web,nwsc-gateway-newdata,ep-manager,ep-webservice,risk-processor,input-risk-processor,data-access,data-access-web
 
-.PHONY: help guard status seed time diagnose explain clean reset watch ui
+.PHONY: help guard status seed time diagnose hunt explain clean reset watch ui
 
 help: ## list targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-8s %s\n", $$1, $$2}'
@@ -139,8 +158,18 @@ diagnose: guard ## submit COUNT profiles, wait, then explain every failure: make
 	  --kubeconfig $(KUBECONFIG) --context $(CONTEXT) --qa_server $(QA_SERVER) --namespace $(NS) \
 	  $(if $(OUT),--out_dir $(OUT))
 
-explain: guard ## explain failures of the test profiles already in DSD, from logs since SINCE: make explain SINCE=2h
-	$(PY) $(CURDIR)/diagnose_profiles.py --office $(OFFICE) --base_url $(API) --insecure --since $(SINCE) \
+hunt: guard ## submit batches of BATCH profiles until FAILURES failures are found: make hunt BATCH=10 FAILURES=5
+	$(PY) $(CURDIR)/hunt_failures.py --office $(OFFICE) --base_url $(API) --insecure \
+	  --batch $(BATCH) --failures $(FAILURES) --max_batches $(MAX_BATCHES) --max_time $(MAX_TIME) \
+	  --wait $(WAIT) --count_as $(COUNT_AS) --scheduled_count $(HUNT_SCHEDULED) \
+	  $(if $(REGION),--region $(REGION)) --max_severity_levels $(LEVELS) --conus_bounds $(CONUS_BOUNDS) \
+	  $(if $(DELETE_OK),--delete_ok) $(if $(NO_EXPLAIN),--no_explain) \
+	  --kubeconfig $(KUBECONFIG) --context $(CONTEXT) --qa_server $(QA_SERVER) --namespace $(NS) \
+	  $(if $(OUT),--out_dir $(OUT))
+
+explain: guard ## explain test profiles already in DSD (SINCE=2h), or a hunt's profiles (HUNT=<dir>/hunt_profiles.json)
+	$(PY) $(CURDIR)/diagnose_profiles.py --office $(OFFICE) --base_url $(API) --insecure \
+	  $(if $(HUNT),--from_hunt $(HUNT) $(if $(filter command line,$(origin SINCE)),--since $(SINCE)),--since $(SINCE)) \
 	  --kubeconfig $(KUBECONFIG) --context $(CONTEXT) --qa_server $(QA_SERVER) --namespace $(NS) \
 	  $(if $(OUT),--out_dir $(OUT))
 
