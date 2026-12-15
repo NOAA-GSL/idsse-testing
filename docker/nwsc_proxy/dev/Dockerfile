@@ -1,5 +1,5 @@
 # NWSC Proxy Service using python commons base image
-FROM ghcr.io/noaa-gsl/idss/commons/python/python-base:v1.5.1
+FROM ghcr.io/noaa-gsl/idss/commons/python/python-base:v1.6.0
 
 ARG maintainer
 LABEL maintainer ${maintainer}
