@@ -568,8 +568,12 @@ def md(text, limit: int = 300) -> str:
     return text.replace("|", "\\|").replace("`", "'")
 
 
-def write_markdown_report(profiles: dict, out, forecast_note: str, meta: dict) -> None:
-    """The same report as print_report, formatted as Markdown (report.md)."""
+def write_markdown_report(profiles: dict, out, forecast_note: str, meta: dict,
+                          include_header: bool = True) -> None:
+    """The same report as print_report, formatted as Markdown (report.md).
+
+    include_header=False leaves out the title and run details, for embedding in another report.
+    """
     def w(text=""):
         print(text, file=out)
 
@@ -577,16 +581,17 @@ def write_markdown_report(profiles: dict, out, forecast_note: str, meta: dict) -
     bad = {pid: p for pid, p in profiles.items() if p["outcome"] != "ok"}
     everyone = list(profiles.values())
 
-    w("# Profile failure report")
-    w()
-    w(f"- **Generated:** {meta['generated']}")
-    w(f"- **Mode:** {meta['mode']}")
-    w(f"- **Office:** {meta['office']}  ")
-    w(f"- **DSD API:** `{meta['base_url']}`")
-    w(f"- **Logs:** {meta['logs']}")
-    if forecast_note:
-        w(f"- **Forecast:** {forecast_note}")
-    w()
+    if include_header:
+        w("# Profile failure report")
+        w()
+        w(f"- **Generated:** {meta['generated']}")
+        w(f"- **Mode:** {meta['mode']}")
+        w(f"- **Office:** {meta['office']}  ")
+        w(f"- **DSD API:** `{meta['base_url']}`")
+        w(f"- **Logs:** {meta['logs']}")
+        if forecast_note:
+            w(f"- **Forecast:** {forecast_note}")
+        w()
 
     w("## Summary")
     w()
@@ -714,14 +719,15 @@ def new_record(name: str, payload: dict) -> dict:
             "submit_body": "", "evidence": {}, "cause": ""}
 
 
-def submit_profiles(args, verify: bool) -> tuple[dict, list[dict]]:
+def submit_profiles(args, verify: bool, progress=None) -> tuple[dict, list[dict]]:
+    """Generate and submit profiles. `progress(message)`, if given, is called after each submit."""
     gen = load_generator()
     vulns = gen.ProfileGenerator(conus_bounds=args.conus_bounds).generate_vulnerabilities(
         args.office, count=args.count, region=args.region, max_severity_levels=args.max_severity_levels,
         scheduled_count=args.scheduled_count)
     logger.info("submitting %d profiles to %s", len(vulns), args.base_url)
     accepted, rejected = {}, []
-    for vuln in vulns:
+    for number, vuln in enumerate(vulns, 1):
         new_id, response = gen.submit_vulnerabilities([vuln], args.base_url, verify=verify)[0]
         record = new_record(vuln.get("name", "?"), vuln)
         record["submit_status"] = response.status_code
@@ -731,7 +737,68 @@ def submit_profiles(args, verify: bool) -> tuple[dict, list[dict]]:
             record["outcome"] = "submit"
             record["submit_body"] = (response.text or response.reason or "")[:1000]
             rejected.append(record)
+        if progress:
+            progress(f"submitted {number}/{len(vulns)} ({len(accepted)} accepted, {len(rejected)} rejected)")
     return accepted, rejected
+
+
+def load_hunt(path: str) -> tuple[dict, list[dict], dict]:
+    """Load a hunt_profiles.json written by hunt_failures.py: (accepted, rejected, hunt data)."""
+    with open(path, encoding="utf-8") as file:
+        hunt = json.load(file)
+    accepted, rejected = {}, []
+    for item in hunt["profiles"]:
+        record = new_record(item["name"], item["payload"])
+        for key in ("outcome", "status", "status_history", "latest_issue", "submit_status",
+                    "submit_body", "batch"):
+            if key in item:
+                record[key] = item[key]
+        if item.get("id"):
+            accepted[item["id"]] = record
+        else:
+            rejected.append(record)
+    logger.info("loaded %d profiles (%d rejected) from %s", len(accepted) + len(rejected),
+                len(rejected), path)
+    return accepted, rejected, hunt
+
+
+def write_hunt_header(hunt: dict, everyone: dict, out, forecast_note: str = "", logs_note: str = "") -> None:
+    """Title, run details and per-batch table for a report built from a hunt."""
+    def w(text=""):
+        print(text, file=out)
+
+    meta, batches = hunt["meta"], hunt.get("batches", [])
+    counted = set(meta.get("count_as", []))
+    found = sum(1 for r in everyone.values() if r["outcome"] in counted)
+    w("# Failure hunt")
+    w()
+    w(f"- **Started:** {meta['started']}")
+    w(f"- **Ended:** {meta.get('ended', '–')}")
+    w(f"- **Result:** {meta.get('status', '–')}")
+    w(f"- **Goal:** {meta['goal']} failures (counting `{'`, `'.join(sorted(counted))}`); found **{found}** "
+      f"in {len(batches)} batch(es) of up to {meta['batch']} profiles")
+    w(f"- **Profiles:** {meta.get('mode', '–')}; office {meta.get('office', '–')}; "
+      f"DSD API `{meta.get('base_url', '–')}`")
+    w(f"- **Report generated:** {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}")
+    if logs_note:
+        w(f"- **Logs:** {logs_note}")
+    if forecast_note:
+        w(f"- **Forecast:** {forecast_note}")
+    w()
+    if batches:
+        w("## Batches")
+        w()
+        extra = ("batch", "submitted", "seconds", "deleted_ok")
+        outcomes = sorted({k for b in batches for k in b if k not in extra})
+        show_deleted = any("deleted_ok" in b for b in batches)
+        w("| Batch | Submitted | " + " | ".join(f"`{o}`" for o in outcomes) +
+          (" | Deleted" if show_deleted else "") + " | Time |")
+        w("|---:|---:|" + "---:|" * len(outcomes) + ("---:|" if show_deleted else "") + "---:|")
+        for b in batches:
+            cells = [str(b.get(o, 0)) for o in outcomes] + ([str(b.get("deleted_ok", 0))] if show_deleted else [])
+            w(f"| {b['batch']} | {b['submitted']} | " + " | ".join(cells) +
+              f" | {b['seconds'] // 60}m{b['seconds'] % 60:02d}s |")
+        w()
 
 
 def existing_profiles(args, verify: bool) -> dict:
@@ -743,9 +810,15 @@ def existing_profiles(args, verify: bool) -> dict:
     return {v["id"]: new_record(v.get("name", "?"), v) for v in vulns}
 
 
-def watch_portfolios(args, profiles: dict, verify: bool, done: set[str], wait_seconds: float) -> None:
+def watch_portfolios(args, profiles: dict, verify: bool, done: set[str], wait_seconds: float,
+                     progress=None) -> None:
+    """Poll portfolios until every profile reaches a `done` status or `wait_seconds` passes.
+
+    `progress(message)`, if given, is called after every poll with a status summary.
+    """
     url = f"{args.base_url}/eventportfolios"
-    deadline = time.monotonic() + wait_seconds
+    started = time.monotonic()
+    deadline = started + wait_seconds
     while True:
         try:
             ports = {p.get("uuid"): p for p in
@@ -761,6 +834,13 @@ def watch_portfolios(args, profiles: dict, verify: bool, done: set[str], wait_se
                 if not record["status_history"] or record["status_history"][-1] != status:
                     record["status_history"].append(status)
         finished = sum(1 for r in profiles.values() if r["status"] in done)
+        if progress:
+            statuses = Counter(r["status"] or "no portfolio yet" for r in profiles.values())
+            elapsed, left = time.monotonic() - started, max(0, deadline - time.monotonic())
+            progress(f"waiting for portfolios: {finished}/{len(profiles)} done "
+                     f"({', '.join(f'{k} {v}' for k, v in sorted(statuses.items()))}); "
+                     f"{int(elapsed) // 60}m{int(elapsed) % 60:02d}s elapsed, up to "
+                     f"{int(left) // 60}m{int(left) % 60:02d}s left")
         if finished == len(profiles) or time.monotonic() >= deadline:
             logger.info("portfolios done: %d/%d", finished, len(profiles))
             return
@@ -815,7 +895,11 @@ def main() -> int:
     parser.add_argument("--out_dir", default=None,
                         help="write report.md, report.json and failed_payloads.json here "
                              "(default: diagnose-<UTC time>)")
+    parser.add_argument("--from_hunt", default=None,
+                        help="explain the profiles in a hunt_profiles.json written by hunt_failures.py "
+                             "(their outcomes are kept; logs are read back to the start of the hunt)")
     args = parser.parse_args()
+    args.since_given = any(a == "--since" or a.startswith("--since=") for a in sys.argv[1:])
 
     verify = not args.insecure
     if not verify:
@@ -829,44 +913,68 @@ def main() -> int:
         kube.guard()
 
     started = time.monotonic()
-    if args.submit:
+    hunt = None
+    if args.from_hunt:
+        # outcomes were already decided by hunt_failures.py; only logs and causes are added here
+        profiles, rejected, hunt = load_hunt(args.from_hunt)
+    elif args.submit:
         profiles, rejected = submit_profiles(args, verify)
         wait = args.wait if args.wait is not None else parse_duration("15m")
     else:
         profiles, rejected = existing_profiles(args, verify), []
         wait = args.wait or 0
 
-    if profiles:
-        watch_portfolios(args, profiles, verify, done, wait)
-    for record in profiles.values():
-        outcome = classify(record, done)
-        # a done status that isn't in --ok_statuses (e.g. SCHEDULED with --ok_statuses COMPLETE) is
-        # reported under its own name rather than as a failure
-        record["outcome"] = outcome if outcome != "ok" else (
-            "ok" if record["status"] in ok else record["status"].lower())
+    if not hunt:
+        if profiles:
+            watch_portfolios(args, profiles, verify, done, wait)
+        for record in profiles.values():
+            outcome = classify(record, done)
+            # a done status that isn't in --ok_statuses (e.g. SCHEDULED with --ok_statuses COMPLETE)
+            # is reported under its own name rather than as a failure
+            record["outcome"] = outcome if outcome != "ok" else (
+                "ok" if record["status"] in ok else record["status"].lower())
 
     everyone = {**profiles, **{f"rejected-{i}": r for i, r in enumerate(rejected)}}
     issues = [r["latest_issue"] for r in profiles.values() if r.get("latest_issue")]
     forecast_note = annotate_start(everyone, max(issues, key=parse_time) if issues else None)
-    since = int(time.monotonic() - started) + 120 if args.submit else args.since
+    if hunt:
+        # read logs back to just before the hunt started, unless --since asks for more
+        hunt_age = int((datetime.now(timezone.utc) - parse_time(hunt["meta"]["started"])).total_seconds())
+        since = max(args.since if args.since_given else 0, hunt_age + 300)
+    else:
+        since = int(time.monotonic() - started) + 120 if args.submit else args.since
     collect_evidence(kube, profiles, since)
     for record in everyone.values():
         if record["outcome"] != "ok":
             record["cause"] = likely_cause(record)
 
-    out_dir = args.out_dir or f"diagnose-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    if args.out_dir:
+        out_dir = args.out_dir
+    elif args.from_hunt:
+        out_dir = os.path.dirname(os.path.abspath(args.from_hunt))  # next to hunt_profiles.json
+    else:
+        out_dir = f"diagnose-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     os.makedirs(out_dir, exist_ok=True)
+    if hunt:
+        mode = hunt["meta"].get("mode", "failure hunt")
+    elif args.submit:
+        mode = (f"submitted {len(everyone)} new profiles (region {args.region or 'random'}, "
+                f"{args.scheduled_count} scheduled)")
+    else:
+        mode = f"existing profiles matching '{args.name_filter}'"
     meta = {
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "mode": (f"submitted {len(everyone)} new profiles (region {args.region or 'random'}, "
-                 f"{args.scheduled_count} scheduled)") if args.submit
-                else f"existing profiles matching '{args.name_filter}'",
+        "mode": mode,
         "office": args.office,
         "base_url": args.base_url,
         "logs": "not read (--no_logs)" if kube is None else f"QA cluster, last {since // 60} min",
     }
     with open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8") as file:
-        write_markdown_report(everyone, file, forecast_note, meta)
+        if hunt:
+            write_hunt_header(hunt, everyone, file, forecast_note, meta["logs"])
+            write_markdown_report(everyone, file, forecast_note, meta, include_header=False)
+        else:
+            write_markdown_report(everyone, file, forecast_note, meta)
     with open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8") as file:
         json.dump({pid: {k: v for k, v in r.items() if k != "payload"} for pid, r in everyone.items()},
                   file, indent=2, default=str)
