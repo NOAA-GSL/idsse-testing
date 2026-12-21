@@ -19,7 +19,7 @@ from flask import Flask, Response, request, jsonify
 
 from src.vulnerability_store import VulnerabilityStore
 from src.user_store import UserStore
-from src.utils import to_iso
+from src.utils import to_iso, strtobool
 
 # constants
 # GSL_KEY = "8209c979-e3de-402e-a1f5-556d650ab889"
@@ -119,21 +119,21 @@ class VulnerabilitiesRoute:
 
         # otherwise, must be 'GET' operation
         office = request.args.get("officeId")
+        is_active = request.args.get("isActive")
+        is_active = strtobool(is_active) if is_active is not None else None
 
+        time_min = request.args.get("timeMin")
+        time_max = request.args.get("timeMax")
         try:
-            time_min = request.args.get("timeMin")
             time_min = dt_parse(time_min) if time_min else None
-            time_max = request.args.get("timeMax")
             time_max = dt_parse(time_max) if time_max else None
         except ParserError as exc:
-            return (
-                jsonify(
-                    {"errors": [f"timeMin/timeMax must be valid ISO-8601 strings. {str(exc)}"]}
-                ),
-                400,
-            )
+            cause = f"timeMin/timeMax query params must be ISO-8601 strings. {str(exc)}"
+            return (jsonify({"errors": [cause]}), 400)
 
-        profiles = self._profile_store.get_all(office=office, time_min=time_min, time_max=time_max)
+        profiles = self._profile_store.get_all(
+            office=office, is_active=is_active, time_min=time_min, time_max=time_max
+        )
         return jsonify(profiles), 200
 
     def document(self, profile_id: str):
