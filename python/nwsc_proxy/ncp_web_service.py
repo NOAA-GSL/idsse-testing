@@ -14,6 +14,7 @@ import os
 from datetime import datetime, UTC
 from argparse import ArgumentParser, Namespace
 
+from dateutil.parser import parse as dt_parse, ParserError
 from flask import Flask, Response, request, jsonify
 
 from src.vulnerability_store import VulnerabilityStore
@@ -119,7 +120,20 @@ class VulnerabilitiesRoute:
         # otherwise, must be 'GET' operation
         office = request.args.get("officeId")
 
-        profiles = self._profile_store.get_all(office=office)
+        try:
+            time_min = request.args.get("timeMin")
+            time_min = dt_parse(time_min) if time_min else None
+            time_max = request.args.get("timeMax")
+            time_max = dt_parse(time_max) if time_max else None
+        except ParserError as exc:
+            return (
+                jsonify(
+                    {"errors": [f"timeMin/timeMax must be valid ISO-8601 strings. {str(exc)}"]}
+                ),
+                400,
+            )
+
+        profiles = self._profile_store.get_all(office=office, time_min=time_min, time_max=time_max)
         return jsonify(profiles), 200
 
     def document(self, profile_id: str):
