@@ -15,6 +15,7 @@ import json
 from datetime import timedelta
 from unittest.mock import Mock
 
+from dateutil.parser import parse as dt_parse
 from flask import Request, Response
 from pytest import fixture, MonkeyPatch
 from werkzeug.datastructures import MultiDict
@@ -87,6 +88,7 @@ def mock_request(monkeypatch: MonkeyPatch, mock_jsonify) -> Mock:
     mock_obj = Mock(name="MockFlaskRequest", spec=Request)
     mock_obj.origin = "http://example.com:5000"
     mock_obj.method = "GET"
+    mock_obj.args = MultiDict()
     # mock_obj.headers = MultiDict({"X-Api-Key": GSL_KEY})
     monkeypatch.setattr("python.nwsc_proxy.ncp_web_service.request", mock_obj)
     return mock_obj
@@ -150,7 +152,60 @@ def test_get_vulnerabilities_office(wrapper: AppWrapper, mock_store: Mock, mock_
     result: tuple[Response, int] = wrapper.app.view_functions["vulnerabilities"]()
 
     assert result[1] == 200
-    mock_store.return_value.get_all.assert_called_once_with(office=expected_office)
+    get_calls: list[dict] = [c[2] for c in mock_store.return_value.get_all.mock_calls]
+    assert len(get_calls) == 1
+    assert get_calls[0].get("office") == expected_office
+
+
+def test_get_vulnerabilities_is_active(wrapper: AppWrapper, mock_store: Mock, mock_request: Mock):
+    mock_store.return_value.get_all.return_value = []
+    mock_request.args = MultiDict({"isActive": "true"})
+
+    result: tuple[Response, int] = wrapper.app.view_functions["vulnerabilities"]()
+
+    assert result[1] == 200
+    get_calls: list[dict] = [c[2] for c in mock_store.return_value.get_all.mock_calls]
+    assert get_calls[0].get("is_active")
+
+
+def test_get_vulnerabilities_is_inactive(
+    wrapper: AppWrapper, mock_store: Mock, mock_request: Mock
+):
+    mock_store.return_value.get_all.return_value = []
+    mock_request.args = MultiDict({"isActive": "false"})
+
+    result: tuple[Response, int] = wrapper.app.view_functions["vulnerabilities"]()
+
+    assert result[1] == 200
+    get_calls: list[dict] = [c[2] for c in mock_store.return_value.get_all.mock_calls]
+    assert not get_calls[0].get("is_active")
+
+
+def test_get_vulnerabilities_time_filtering(
+    wrapper: AppWrapper, mock_store: Mock, mock_request: Mock
+):
+    expected_time_min = "2026-01-01T00Z"
+    expected_time_max = "2026-02-01T00Z"
+    mock_store.return_value.get_all.return_value = []
+    mock_request.args = MultiDict({"timeMin": expected_time_min, "timeMax": expected_time_max})
+
+    result: tuple[Response, int] = wrapper.app.view_functions["vulnerabilities"]()
+
+    assert result[1] == 200
+    get_calls: list[dict] = [c[2] for c in mock_store.return_value.get_all.mock_calls]
+    assert get_calls[0].get("time_min") == dt_parse(expected_time_min)
+    assert get_calls[0].get("time_max") == dt_parse(expected_time_max)
+
+
+def test_get_vulnerabilities_rejects_bad_time_filter(
+    wrapper: AppWrapper, mock_store: Mock, mock_request: Mock
+):
+    mock_store.return_value.get_all.return_value = []
+    mock_request.args = MultiDict({"timeMin": "not-a-real-time"})
+
+    result: tuple[Response, int] = wrapper.app.view_functions["vulnerabilities"]()
+
+    assert result[1] == 400
 
 
 def test_post_vulnerabilities(wrapper: AppWrapper, mock_store: Mock, mock_request: Mock):

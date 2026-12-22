@@ -37,6 +37,15 @@ def deep_update(original: dict, updates: dict) -> dict:
     return updated_dict
 
 
+def strtobool(value: str) -> bool:
+    """Convert truth-y string to bool. Copied from `idss-engine-commons`."""
+    if value.lower() in ["true", "t", "yes", "y", "1"]:
+        return True
+    if value.lower() in ["false", "f", "no", "n", "0"]:
+        return False
+    raise ValueError(f"Cannot convert string {value} to boolean value")
+
+
 def to_iso(dt: datetime) -> str:
     """Format a datetime instance to an ISO string. Copied from `idss-engine-commons` for now"""
     # pylint: disable=invalid-name

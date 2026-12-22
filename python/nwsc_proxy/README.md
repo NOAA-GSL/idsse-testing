@@ -82,8 +82,13 @@ On startup, the service creates 'existing' and 'new' subdirectories at the path 
 The following endpoints should roughly match the [NWS Connect Parter Vulnerabilities API spec](https://vlab.noaa.gov/gitlab-licensed/NWS/Operations/STI/MDL/nwsconnect/foundation-api/api-fndn/-/blob/develop/documentation/PartnerVulnerabilitiesOpenAPI.yaml)
 
 - GET `/health`
-- GET `/vulnerabililities?officeId=SFO`
-  - Get list of existing Partner Vulnerabilities, optionally filtered by Vulnerabilities associated with a specific NWS office (e.g. BOU, SFO, etc.)
+- GET `/vulnerabililities`
+  - Get list of existing Partner Vulnerabilities
+  - Optional query parameters to filter down Vulnerabilities:
+    - `officeId`: a specific office/org these Vulns. are associated with (e.g. BOU, SFO, etc.)
+    - `isActive`: return Vulnerabilities marked as active/inactive by users
+    - `timeMin`: (ISO-8601 string) ignore any Vulnerabilties whose monitoring times end before this time
+    - `timeMax`: (ISO-8601 string) ignore any Vulnerabilities whose monitoring times start after this time
 - POST `/vulnerabilities`
   - Create a new Partner Vulnerability to be stored by the API. `id` property from the client will be ignored--the API generates a unique ID on the fly and includes it in the response body. 
   - Very minimal validation of the request body is completed; don't expect it to enforce anything other than the existence of `id`, `name`, `primaryOfficeId`, and `hazards`. This isn't a real database.
